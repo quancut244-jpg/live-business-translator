@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+
+    <meta
+        name="viewport"
+        content="width=device-width, initial-scale=1.0"
+    >
+
+    <title>Live Business Translator</title>
+
+    <style>
+        body {
+            max-width: 850px;
+            margin: 40px auto;
+            padding: 20px;
+            font-family: Arial, sans-serif;
+            background: #f4f4f4;
+        }
+
+        .panel {
+            padding: 24px;
+            background: white;
+            border-radius: 14px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+        }
+
+        button {
+            margin-right: 10px;
+            padding: 12px 20px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 16px;
+        }
+
+        #startButton {
+            color: white;
+            background: #16803c;
+        }
+
+        #stopButton {
+            color: white;
+            background: #b42318;
+        }
+
+        button:disabled {
+            cursor: not-allowed;
+            opacity: 0.5;
+        }
+
+        #status {
+            margin: 20px 0;
+            padding: 12px;
+            font-weight: bold;
+            background: #f1f5f9;
+            border-radius: 8px;
+        }
+
+        .result {
+            margin-top: 15px;
+            padding: 16px;
+            background: #eeeeee;
+            border-radius: 8px;
+        }
+
+        .result h3 {
+            margin-top: 0;
+        }
+
+        .label {
+            font-weight: bold;
+        }
+
+        .error {
+            background: #fee2e2;
+        }
+
+        .meta {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px solid #cccccc;
+            font-size: 14px;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="panel">
+        <h1>Live Business Translator</h1>
+
+        <p>
+            Click start and speak into your microphone.
+            A complete audio recording will be sent to FastAPI
+            every five seconds.
+        </p>
+
+        <button id="startButton">
+            Start microphone
+        </button>
+
+        <button id="stopButton" disabled>
+            Stop microphone
+        </button>
+
+        <div id="status">
+            Status: ready
+        </div>
+
+        <h2>Transcription results</h2>
+
+        <div id="results">
+            <p>No transcription yet.</p>
+        </div>
+    </div>
+
+    <script>
+        const API_URL =
+            "http://127.0.0.1:8001/upload-audio?language_hint=auto";
+
+        const CHUNK_DURATION = 5000;
+
+        const startButton =
+            document.getElementById("startButton");
+
+        const stopButton =
+            document.getElementById("stopButton");
+
+        const statusElement =
+            document.getElementById("status");
+
+        const resultsElement =
+            document.getElementById("results");
+
+        let microphoneStream = null;
+        let mediaRecorder = null;
+        let recordingTimer = null;
+
+        let shouldContinueRecording = false;
+        let chunkNumber = 0;
+        let firstResultReceived = false;
+
+        function chooseAudioType() {
+            if (
+                MediaRecorder.isTypeSupported(
+                    "audio/webm;codecs=opus"
+                )
+            ) {
+                return "audio/webm;codecs=opus";
+            }
+
+            if (
+                MediaRecorder.isTypeSupported(
+                    "audio/webm"
+                )
+            ) {
+                return "audio/webm";
+            }
+
+            if (
+                MediaRecorder.isTypeSupported(
+                    "audio/mp4"
+                )
+            ) {
+                return "audio/mp4";
+            }
+
+            return "";
+        }
+
+        function beginNewRecording() {
+            if (
+                !shouldContinueRecording ||
+                !microphoneStream
+            ) {
+                return;
+            }
+
+            const audioParts = [];
+            const selectedType = chooseAudioType();
+
+            const recorderOptions = selectedType
+                ? {
+                    mimeType: selectedType
+                }
+                : undefined;
+
+            mediaRecorder = new MediaRecorder(
+                microphoneStream,
+                recorderOptions
+            );
+
+            mediaRecorder.addEventListener(
+                "dataavailable",
+                event => {
+                    if (event.data.size > 0) {
+                        audioParts.push(event.data);
+                    }
+                }
+            );
+
+            mediaRecorder.addEventListener(
+                "stop",
+                async () => {
+                    if (audioParts.length > 0) {
+                        const audioType =
+                            mediaRecorder.mimeType ||
+                            selectedType ||
+                            "audio/webm";
+
+                        const completeAudioBlob =
+                            new Blob(
+                                audioParts,
+                                {
+                                    type: audioType
+                                }
+                            );
+
+                        await sendAudioChunk(
+                            completeAudioBlob
+                        );
+                    }
+
+                    if (shouldContinueRecording) {
+                        beginNewRecording();
+                    }
+                }
+            );
+
+            mediaRecorder.addEventListener(
+                "error",
+                event => {
+                    statusElement.textContent =
+                        `Recorder error: ${
+                            event.error?.message ||
+                            "Unknown recorder error"
+                        }`;
+                }
+            );
+
+            mediaRecorder.start();
+
+            statusElement.textContent =
+                "Status: listening — speak now";
+
+            recordingTimer = setTimeout(() => {
+                if (
+                    mediaRecorder &&
+                    mediaRecorder.state === "recording"
+                ) {
+                    mediaRecorder.stop();
+                }
+            }, CHUNK_DURATION);
+        }
+
+        async function sendAudioChunk(audioBlob) {
+            chunkNumber += 1;
+
+            const currentChunk = chunkNumber;
+
+            statusElement.textContent =
+                `Status: processing chunk ${currentChunk}...`;
+
+            const extension =
+                audioBlob.type.includes("mp4")
+                    ? "mp4"
+                    : "webm";
+
+            const audioFile = new File(
+                [audioBlob],
+                `microphone-${currentChunk}.${extension}`,
+                {
+                    type: audioBlob.type
+                }
+            );
+
+            const formData = new FormData();
+
+            formData.append(
+                "file",
+                audioFile
+            );
+
+            try {
+                const response = await fetch(
+                    API_URL,
+                    {
+                        method: "POST",
+                        body: formData
+                    }
+                );
+
+                let responseData;
+
+                try {
+                    responseData =
+                        await response.json();
+                } catch {
+                    throw new Error(
+                        "FastAPI did not return valid JSON."
+                    );
+                }
+
+                if (!response.ok) {
+                    const backendMessage =
+                        responseData.detail?.message ||
+                        responseData.detail ||
+                        `Request failed with status ${
+                            response.status
+                        }`;
+
+                    throw new Error(
+                        typeof backendMessage === "string"
+                            ? backendMessage
+                            : JSON.stringify(backendMessage)
+                    );
+                }
+
+                showResult(
+                    currentChunk,
+                    responseData
+                );
+
+                if (shouldContinueRecording) {
+                    statusElement.textContent =
+                        "Status: listening — speak now";
+                } else {
+                    statusElement.textContent =
+                        "Status: transcription complete";
+                }
+            } catch (error) {
+                showError(
+                    currentChunk,
+                    error.message
+                );
+
+                if (shouldContinueRecording) {
+                    statusElement.textContent =
+                        "Status: listening — previous request failed";
+                } else {
+                    statusElement.textContent =
+                        "Status: request failed";
+                }
+            }
+        }
+
+        function showResult(
+            number,
+            responseData
+        ) {
+            if (!firstResultReceived) {
+                resultsElement.innerHTML = "";
+                firstResultReceived = true;
+            }
+
+            const box =
+                document.createElement("div");
+
+            box.className = "result";
+
+            const data =
+                responseData.data || {};
+
+            const meta =
+                responseData.meta || {};
+
+            const confidence =
+                typeof data.language_probability === "number"
+                    ? `${(
+                        data.language_probability * 100
+                    ).toFixed(1)}%`
+                    : "Unknown";
+
+            const transcript =
+                data.transcript ||
+                "(No speech detected)";
+
+            const language =
+                data.detected_language ||
+                "Unknown";
+
+            const processingTime =
+                typeof meta.transcription_time_ms === "number"
+                    ? `${meta.transcription_time_ms} ms`
+                    : "Unknown";
+
+            const audioDuration =
+                typeof meta.audio_duration_seconds === "number"
+                    ? `${meta.audio_duration_seconds} seconds`
+                    : "Unknown";
+
+            const realTimeFactor =
+                typeof meta.real_time_factor === "number"
+                    ? meta.real_time_factor
+                    : "Unknown";
+
+            box.innerHTML = `
+                <h3>Audio chunk ${number}</h3>
+
+                <p>
+                    <span class="label">
+                        Status:
+                    </span>
+
+                    ${
+                        responseData.status ||
+                        "Unknown"
+                    }
+                </p>
+
+                <p>
+                    <span class="label">
+                        Transcript:
+                    </span>
+
+                    ${transcript}
+                </p>
+
+                <p>
+                    <span class="label">
+                        Detected language:
+                    </span>
+
+                    ${language}
+                </p>
+
+                <p>
+                    <span class="label">
+                        Language confidence:
+                    </span>
+
+                    ${confidence}
+                </p>
+
+                <div class="meta">
+                    <p>
+                        <span class="label">
+                            Audio duration:
+                        </span>
+
+                        ${audioDuration}
+                    </p>
+
+                    <p>
+                        <span class="label">
+                            Transcription time:
+                        </span>
+
+                        ${processingTime}
+                    </p>
+
+                    <p>
+                        <span class="label">
+                            Real-time factor:
+                        </span>
+
+                        ${realTimeFactor}
+                    </p>
+
+                    <p>
+                        <span class="label">
+                            Request ID:
+                        </span>
+
+                        ${
+                            responseData.request_id ||
+                            "Unknown"
+                        }
+                    </p>
+                </div>
+            `;
+
+            resultsElement.prepend(box);
+        }
+
+        function showError(
+            number,
+            message
+        ) {
+            if (!firstResultReceived) {
+                resultsElement.innerHTML = "";
+                firstResultReceived = true;
+            }
+
+            const box =
+                document.createElement("div");
+
+            box.className =
+                "result error";
+
+            box.innerHTML = `
+                <h3>Chunk ${number} failed</h3>
+                <p>${message}</p>
+            `;
+
+            resultsElement.prepend(box);
+        }
+
+        startButton.addEventListener(
+            "click",
+            async () => {
+                try {
+                    microphoneStream =
+                        await navigator.mediaDevices
+                            .getUserMedia({
+                                audio: true
+                            });
+
+                    shouldContinueRecording = true;
+
+                    startButton.disabled = true;
+                    stopButton.disabled = false;
+
+                    beginNewRecording();
+                } catch (error) {
+                    statusElement.textContent =
+                        `Microphone error: ${
+                            error.message
+                        }`;
+                }
+            }
+        );
+
+        stopButton.addEventListener(
+            "click",
+            () => {
+                shouldContinueRecording = false;
+
+                if (recordingTimer) {
+                    clearTimeout(
+                        recordingTimer
+                    );
+
+                    recordingTimer = null;
+                }
+
+                if (
+                    mediaRecorder &&
+                    mediaRecorder.state === "recording"
+                ) {
+                    mediaRecorder.stop();
+                }
+
+                if (microphoneStream) {
+                    microphoneStream
+                        .getTracks()
+                        .forEach(
+                            track => track.stop()
+                        );
+
+                    microphoneStream = null;
+                }
+
+                startButton.disabled = false;
+                stopButton.disabled = true;
+
+                statusElement.textContent =
+                    "Status: stopped";
+            }
+        );
+    </script>
+</body>
+</html>

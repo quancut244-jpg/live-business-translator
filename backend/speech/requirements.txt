@@ -1,0 +1,5 @@
+transformers
+torch
+sentencepiece
+piper-tts
+simpleaudio
