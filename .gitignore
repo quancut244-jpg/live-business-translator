@@ -6,3 +6,10 @@ __pycache__/
 .env
 uploads/
 dist/
+
+# Python virtual environments
+.venv/
+.venv-*/
+venv/
+backend/.venv/
+backend/venv/
