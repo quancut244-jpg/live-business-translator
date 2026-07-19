@@ -24,7 +24,9 @@ type LiveSocketOptions = {
   onError?: (message: string) => void;
 };
 
-const WS_BASE_URL = "ws://127.0.0.1:8000/ws/live";
+const WS_BASE_URL =
+  import.meta.env.VITE_BACKEND_WS_URL ??
+  "wss://live-business-translator-production.up.railway.app";
 
 export class LiveTranslationSocket {
   private socket: WebSocket | null = null;
@@ -37,11 +39,17 @@ export class LiveTranslationSocket {
     const params = new URLSearchParams({
       language_hint: options.languageHint,
       audio_format: options.audioFormat ?? "webm",
-      speak_translation: String(options.speakTranslation ?? false),
+      speak_translation: String(
+        options.speakTranslation ?? false
+      ),
     });
 
+    const socketUrl =
+      `${WS_BASE_URL}/ws/live?${params.toString()}`;
+
     return new Promise((resolve, reject) => {
-      const socket = new WebSocket(`${WS_BASE_URL}?${params.toString()}`);
+      const socket = new WebSocket(socketUrl);
+
       socket.binaryType = "arraybuffer";
       this.socket = socket;
 
@@ -52,15 +60,22 @@ export class LiveTranslationSocket {
 
       socket.onmessage = (message) => {
         try {
-          const event = JSON.parse(String(message.data)) as LiveSocketEvent;
+          const event = JSON.parse(
+            String(message.data)
+          ) as LiveSocketEvent;
+
           options.onEvent(event);
         } catch {
-          options.onError?.("The backend returned an unreadable WebSocket message.");
+          options.onError?.(
+            "The backend returned an unreadable WebSocket message."
+          );
         }
       };
 
       socket.onerror = () => {
-        const errorMessage = "Could not connect to the live translation backend.";
+        const errorMessage =
+          "Could not connect to the live translation backend.";
+
         options.onError?.(errorMessage);
         reject(new Error(errorMessage));
       };
@@ -72,18 +87,24 @@ export class LiveTranslationSocket {
   }
 
   isOpen(): boolean {
-    return this.socket?.readyState === WebSocket.OPEN;
+    return (
+      this.socket?.readyState === WebSocket.OPEN
+    );
   }
 
   sendAudio(blob: Blob): void {
     if (!this.isOpen()) {
-      throw new Error("The live translation connection is not open.");
+      throw new Error(
+        "The live translation connection is not open."
+      );
     }
 
     this.socket?.send(blob);
   }
 
-  setLanguage(languageHint: LanguageHint): void {
+  setLanguage(
+    languageHint: LanguageHint
+  ): void {
     if (!this.isOpen()) {
       return;
     }
@@ -92,13 +113,17 @@ export class LiveTranslationSocket {
       JSON.stringify({
         type: "set_language",
         language_hint: languageHint,
-      }),
+      })
     );
   }
 
   ping(): void {
     if (this.isOpen()) {
-      this.socket?.send(JSON.stringify({ type: "ping" }));
+      this.socket?.send(
+        JSON.stringify({
+          type: "ping",
+        })
+      );
     }
   }
 
@@ -107,8 +132,14 @@ export class LiveTranslationSocket {
       return;
     }
 
-    if (this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify({ type: "stop" }));
+    if (
+      this.socket.readyState === WebSocket.OPEN
+    ) {
+      this.socket.send(
+        JSON.stringify({
+          type: "stop",
+        })
+      );
     }
 
     this.socket.close();
